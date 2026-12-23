@@ -10,6 +10,8 @@ import { Model } from 'mongoose';
 import { LlmService } from '../enrich/llm.service';
 import { FootwearSchema } from '../enrich/attribute.schema';
 import { Sku } from '../schemas/sku.schema';
+import { InjectQueue } from '@nestjs/bullmq';
+import { Queue } from 'bullmq';
 
 const SYSTEM = `You extract product attributes.
 Read the product title and data. Fill an attribute when the title or data states it or clearly implies it.
@@ -23,6 +25,7 @@ export class SkusController {
   constructor(
     @InjectModel(Sku.name) private readonly skus: Model<Sku>,
     private readonly llm: LlmService,
+    @InjectQueue('enrich') private readonly queue: Queue,
   ) {}
 
   @Post(':skuId/enrich')
@@ -50,5 +53,18 @@ export class SkusController {
         `Enrichment failed: ${(e as Error).message}`,
       );
     }
+  }
+
+  @Post(':skuId/queue')
+  async enqueue(@Param('skuId') skuId: string) {
+    await this.queue.add(
+      'enrich-sku',
+      { skuId },
+      {
+        attempts: 3,
+        backoff: { type: 'exponential', delay: 2000 },
+      },
+    );
+    return { queued: skuId };
   }
 }
